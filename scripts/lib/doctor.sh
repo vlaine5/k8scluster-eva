@@ -198,8 +198,33 @@ check_kubectl() {
   fi
 }
 
+check_podman_engine() {
+  local label="$1" cgroup_version rootless
+  if ! cgroup_version="$(podman info --format '{{.Host.CgroupsVersion}}' 2>/dev/null)"; then
+    d_fail "Podman (${label}) est installé mais ne répond pas." \
+      "Vérifiez : podman info" \
+      "Puis relancez : $(hint_cmd doctor kind)"
+    return
+  fi
+  rootless="$(podman info --format '{{.Host.Security.Rootless}}' 2>/dev/null)"
+  d_ok "Podman $(podman version --format '{{.Client.Version}}' 2>/dev/null) via ${label} (rootless : ${rootless:-?})"
+  if [[ "${cgroup_version}" == "v1" ]]; then
+    d_fail "Podman utilise cgroup v1." \
+      "Kubernetes >= 1.35 refuse par défaut de démarrer sur cgroup v1 : les nœuds Kind/Minikube ne démarreront pas."
+  fi
+  if [[ "${KIND_EXPERIMENTAL_PROVIDER:-}" != "podman" ]]; then
+    d_warn "Kind doit être averti qu'il utilise Podman (fonctionnement expérimental)." \
+      "export KIND_EXPERIMENTAL_PROVIDER=podman" \
+      "Minikube : MINIKUBE_DRIVER=podman dans .env"
+  fi
+}
+
 check_container_engine() {
-  if have docker; then
+  # Sur NixOS/Fedora, « docker » est souvent l'alias de Podman (podman-docker) :
+  # ses gabarits --format diffèrent de ceux de Docker.
+  if have docker && docker version 2>/dev/null | grep -qi podman; then
+    check_podman_engine "docker (alias de Podman)"
+  elif have docker; then
     local cgroup_version
     if ! cgroup_version="$(docker info --format '{{.CgroupVersion}}' 2>/dev/null)"; then
       d_fail "Docker est installé mais ne répond pas (démon arrêté, ou droits insuffisants)." \
@@ -217,9 +242,7 @@ check_container_engine() {
         "Utilisez une distribution récente (Ubuntu 22.04+, Debian 12+, Fedora) ou WSL2 à jour."
     fi
   elif have podman; then
-    d_warn "Docker est absent, Podman est présent." \
-      "Kind fonctionne avec Podman en mode expérimental : export KIND_EXPERIMENTAL_PROVIDER=podman" \
-      "Minikube : MINIKUBE_DRIVER=podman dans .env"
+    check_podman_engine "podman"
   else
     d_fail "Docker est requis pour Kind (et pour Minikube avec le driver docker), mais il est introuvable." \
       "Kind exécute les nœuds Kubernetes dans des conteneurs Docker." \
